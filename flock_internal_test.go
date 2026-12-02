@@ -10,8 +10,10 @@ package flock
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -90,4 +92,73 @@ func Test_tryCtx_contextCancellation(t *testing.T) {
 		assert.False(t, locked)
 		require.ErrorIs(t, err, context.Canceled)
 	}
+}
+
+func TestTryLockContextCancelsWhileInstanceIsBusy(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		tryLock func(*Flock, context.Context, time.Duration) (bool, error)
+	}{
+		{name: "exclusive", tryLock: (*Flock).TryLockContext},
+		{name: "shared", tryLock: (*Flock).TryRLockContext},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lock := New(filepath.Join(t.TempDir(), "sample.lock"))
+			lock.m.Lock()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+
+			checked := make(chan struct{}, 1)
+			done := make(chan struct{})
+
+			var (
+				acquired bool
+				err      error
+			)
+
+			go func() {
+				defer close(done)
+
+				acquired, err = tc.tryLock(lock, observedContext{Context: ctx, checked: checked}, time.Millisecond)
+			}()
+
+			defer func() {
+				lock.m.Unlock()
+				<-done
+
+				_ = lock.Close()
+			}()
+
+			select {
+			case <-checked:
+				cancel()
+			case <-time.After(time.Second):
+				t.Fatal("lock attempt did not check its context")
+			}
+
+			select {
+			case <-done:
+				assert.False(t, acquired)
+				require.ErrorIs(t, err, context.Canceled)
+			case <-time.After(time.Second):
+				t.Fatal("lock attempt waited for the instance mutex after cancellation")
+			}
+		})
+	}
+}
+
+type observedContext struct {
+	context.Context
+	checked chan struct{}
+}
+
+func (c observedContext) Err() error {
+	err := c.Context.Err()
+	select {
+	case c.checked <- struct{}{}:
+	default:
+	}
+
+	return err
 }

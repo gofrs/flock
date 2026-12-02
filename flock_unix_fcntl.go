@@ -324,36 +324,16 @@ func (f *Flock) doUnlock() (err error) {
 	return err
 }
 
-// TryLock is the preferred function for taking an exclusive file lock.
-// This function takes an RW-mutex lock before it tries to lock the file,
-// so there is the possibility that this function may block for a short time
-// if another goroutine is trying to take any action.
-//
-// The actual file lock is non-blocking.
-// If we are unable to get the exclusive file lock,
-// the function will return false instead of waiting for the lock.
-// If we get the lock, we also set the *Flock instance as being exclusive-locked.
-func (f *Flock) TryLock() (bool, error) {
+func (f *Flock) tryExclusive() (bool, error) {
 	return f.try(&f.l, writeLock)
 }
 
-// TryRLock is the preferred function for taking a shared file lock.
-// This function takes an RW-mutex lock before it tries to lock the file,
-// so there is the possibility that this function may block for a short time
-// if another goroutine is trying to take any action.
-//
-// The actual file lock is non-blocking.
-// If we are unable to get the shared file lock,
-// the function will return false instead of waiting for the lock.
-// If we get the lock, we also set the *Flock instance as being share-locked.
-func (f *Flock) TryRLock() (bool, error) {
+func (f *Flock) tryShared() (bool, error) {
 	return f.try(&f.r, readLock)
 }
 
+// try expects the caller to hold f.m.
 func (f *Flock) try(locked *bool, flag lockType) (bool, error) {
-	f.m.Lock()
-	defer f.m.Unlock()
-
 	if *locked {
 		return true, nil
 	}

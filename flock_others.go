@@ -36,10 +36,10 @@ func (f *Flock) Unlock() error {
 	}
 }
 
-func (f *Flock) TryLock() (bool, error) {
+func (f *Flock) tryExclusive() (bool, error) {
 	return false, f.Lock()
 }
 
-func (f *Flock) TryRLock() (bool, error) {
+func (f *Flock) tryShared() (bool, error) {
 	return false, f.RLock()
 }

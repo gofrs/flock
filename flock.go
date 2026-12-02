@@ -145,20 +145,55 @@ func (f *Flock) String() string {
 	return f.path
 }
 
+// TryLock attempts to take an exclusive file lock.
+// It can wait for other operations on the same Flock, then returns false if
+// the file lock is unavailable.
+func (f *Flock) TryLock() (bool, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	return f.tryExclusive()
+}
+
+// TryRLock attempts to take a shared file lock.
+// It can wait for other operations on the same Flock, then returns false if
+// the file lock is unavailable.
+func (f *Flock) TryRLock() (bool, error) {
+	f.m.Lock()
+	defer f.m.Unlock()
+
+	return f.tryShared()
+}
+
 // TryLockContext repeatedly tries to take an exclusive lock until one of the conditions is met:
-// - TryLock succeeds
-// - TryLock fails with error
-// - Context Done channel is closed.
+//   - A lock attempt succeeds.
+//   - A lock attempt fails with an error.
+//   - The context is canceled.
+//
+// A busy instance is retried at the same interval as a busy lock file.
 func (f *Flock) TryLockContext(ctx context.Context, retryDelay time.Duration) (bool, error) {
-	return tryCtx(ctx, f.TryLock, retryDelay)
+	return f.tryWithContext(ctx, f.tryExclusive, retryDelay)
 }
 
 // TryRLockContext repeatedly tries to take a shared lock until one of the conditions is met:
-// - TryRLock succeeds
-// - TryRLock fails with error
-// - Context Done channel is closed.
+//   - A lock attempt succeeds.
+//   - A lock attempt fails with an error.
+//   - The context is canceled.
+//
+// A busy instance is retried at the same interval as a busy lock file.
 func (f *Flock) TryRLockContext(ctx context.Context, retryDelay time.Duration) (bool, error) {
-	return tryCtx(ctx, f.TryRLock, retryDelay)
+	return f.tryWithContext(ctx, f.tryShared, retryDelay)
+}
+
+func (f *Flock) tryWithContext(ctx context.Context, attempt func() (bool, error), retryDelay time.Duration) (bool, error) {
+	return tryCtx(ctx, func() (bool, error) {
+		if !f.m.TryLock() {
+			return false, nil
+		}
+		defer f.m.Unlock()
+
+		return attempt()
+	}, retryDelay)
 }
 
 func tryCtx(ctx context.Context, fn func() (bool, error), retryDelay time.Duration) (bool, error) {
