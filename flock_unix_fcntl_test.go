@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -439,5 +440,108 @@ func TestFailedTryLockProbeWithOpenDescriptorDoesNotReleaseOwner(t *testing.T) {
 
 	if _, err := opened.Stat(); err == nil {
 		t.Fatal("deferred descriptor remained open after owner unlock")
+	}
+}
+
+const fcntlQueuedWaiterTestEnv = "GOFRS_FLOCK_TEST_QUEUED_WAITER"
+
+func TestQueuedFcntlWaiterAcquiresAfterOldOwnerDescriptorCloses(t *testing.T) {
+	if os.Getenv(fcntlQueuedWaiterTestEnv) == "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestQueuedFcntlWaiterAcquiresAfterOldOwnerDescriptorCloses$")
+		cmd.Env = append(os.Environ(), fcntlQueuedWaiterTestEnv+"=1")
+		if output, err := cmd.CombinedOutput(); err != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				t.Fatalf("queued waiter subprocess timed out: %v\n%s", err, output)
+			}
+			t.Fatalf("queued waiter subprocess: %v\n%s", err, output)
+		}
+		return
+	}
+
+	path := filepath.Join(t.TempDir(), "lock")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	owner, waiter := New(path), New(path)
+	if err := owner.RLock(); err != nil {
+		t.Fatal(err)
+	}
+
+	queued := make(chan error, 1)
+	ownerDescriptorClosedBeforeWaiter := make(chan bool, 1)
+	original := fcntlSetLock
+	var observed sync.Once
+	fcntlSetLock = func(fd uintptr, cmd cmdType, lt lockType) error {
+		if cmd == waitLock && lt == writeLock {
+			observed.Do(func() { ownerDescriptorClosedBeforeWaiter <- owner.fh == nil })
+		}
+		return original(fd, cmd, lt)
+	}
+
+	go func() { queued <- waiter.Lock() }()
+
+	workerJoined := false
+	defer func() {
+		if owner.Locked() || owner.RLocked() {
+			_ = owner.Unlock()
+		}
+		if workerJoined {
+			if waiter.Locked() || waiter.RLocked() {
+				_ = waiter.Unlock()
+			}
+			fcntlSetLock = original
+		}
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		mu.Lock()
+		identity := inodes[owner]
+		isQueued := len(locks[identity].queue) == 1
+		mu.Unlock()
+		if isQueued {
+			break
+		}
+		if time.Now().After(deadline) {
+			_ = owner.Unlock()
+			select {
+			case err := <-queued:
+				workerJoined = true
+				t.Fatalf("second lock request did not enter the local wait queue (worker returned %v)", err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("second lock request did not enter the local wait queue")
+			}
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	if err := owner.Unlock(); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-queued:
+		workerJoined = true
+		if err != nil {
+			t.Fatalf("queued waiter: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("queued waiter did not acquire after owner unlock")
+	}
+
+	select {
+	case closedFirst := <-ownerDescriptorClosedBeforeWaiter:
+		if !closedFirst {
+			t.Fatal("queued waiter attempted acquisition before old owner descriptor closed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("waiter acquisition hook was not observed")
+	}
+
+	if err := waiter.Unlock(); err != nil {
+		t.Fatal(err)
 	}
 }

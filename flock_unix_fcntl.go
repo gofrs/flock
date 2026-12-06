@@ -86,9 +86,10 @@ const (
 )
 
 var (
-	mu     sync.Mutex
-	inodes = map[*Flock]inodeKey{}
-	locks  = map[inodeKey]inodeLock{}
+	mu           sync.Mutex
+	inodes       = map[*Flock]inodeKey{}
+	locks        = map[inodeKey]inodeLock{}
+	fcntlSetLock = setlkw
 )
 
 // inodeKeyFromFileInfo returns the device and inode identity of a file.
@@ -472,7 +473,7 @@ func setlkwWithDeadlockRetry(fd uintptr, cmd cmdType, lt lockType) error {
 	nextSleep := 1 * time.Millisecond
 	const maxSleep = 500 * time.Millisecond
 	for {
-		err := setlkw(fd, cmd, lt)
+		err := fcntlSetLock(fd, cmd, lt)
 		if !errors.Is(err, unix.EDEADLK) {
 			return err
 		}
@@ -524,6 +525,11 @@ func (f *Flock) doUnlock() (err error) {
 	if err := setlkw(f.fh.Fd(), waitLock, unix.F_UNLCK); err != nil {
 		return err
 	}
+
+	// Closing any descriptor for this inode can release this process's record
+	// lock. Close the old owner's descriptor before waking a queued waiter, so
+	// the waiter's subsequent F_SETLKW acquisition cannot be undone by this close.
+	f.resetFh()
 
 	mu.Lock()
 
