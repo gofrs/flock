@@ -83,6 +83,9 @@ type cmdType int
 const (
 	tryLock  cmdType = unix.F_SETLK
 	waitLock cmdType = unix.F_SETLKW
+	// maxFcntlDeadlockRetries bounds retries of process-granularity false
+	// positive EDEADLK errors so a persistent error cannot spin forever.
+	maxFcntlDeadlockRetries = 10
 )
 
 var (
@@ -443,11 +446,9 @@ func setlkwWithDeadlockRetry(fd uintptr, cmd cmdType, lt lockType) error {
 	// These spurious errors were observed in practice on AIX and Solaris in
 	// cmd/go: see https://golang.org/issue/32817.
 	//
-	// We work around this bug by treating EDEADLK as always spurious. If there
-	// really is a lock-ordering bug between the interacting processes, it will
-	// become a livelock instead, but that's not appreciably worse than if we had
-	// a proper flock implementation (which generally does not even attempt to
-	// diagnose deadlocks).
+	// We work around this bug by retrying EDEADLK a bounded number of times.
+	// If there really is a lock-ordering bug between the interacting processes,
+	// the retries delay the error instead of spinning forever.
 	//
 	// In the above example, that changes the trace to:
 	//
@@ -472,9 +473,15 @@ func setlkwWithDeadlockRetry(fd uintptr, cmd cmdType, lt lockType) error {
 
 	nextSleep := 1 * time.Millisecond
 	const maxSleep = 500 * time.Millisecond
-	for {
+	for attempt := 1; ; attempt++ {
 		err := fcntlSetLock(fd, cmd, lt)
 		if !errors.Is(err, unix.EDEADLK) {
+			return err
+		}
+		// A persistent EDEADLK is not necessarily spurious: another process
+		// may really be blocked on a lock this process holds. Return the error
+		// instead of retrying forever.
+		if attempt >= maxFcntlDeadlockRetries {
 			return err
 		}
 

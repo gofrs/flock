@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 func TestInodeKeyIncludesDevice(t *testing.T) {
@@ -543,5 +545,60 @@ func TestQueuedFcntlWaiterAcquiresAfterOldOwnerDescriptorCloses(t *testing.T) {
 
 	if err := waiter.Unlock(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+const fcntlPersistentEDEADLKPathEnv = "GOFRS_FLOCK_TEST_PERSISTENT_EDEADLK_PATH"
+
+func TestPersistentFcntlEDEADLKIsBounded(t *testing.T) {
+	if path := os.Getenv(fcntlPersistentEDEADLKPathEnv); path != "" {
+		f := New(path)
+
+		original := fcntlSetLock
+		calls := 0
+		fcntlSetLock = func(uintptr, cmdType, lockType) error {
+			calls++
+			return unix.EDEADLK
+		}
+		defer func() { fcntlSetLock = original }()
+
+		if err := f.Lock(); !errors.Is(err, unix.EDEADLK) {
+			t.Fatalf("blocking lock error = %v, want persistent EDEADLK", err)
+		}
+		if calls != maxFcntlDeadlockRetries {
+			t.Errorf("EDEADLK attempts = %d, want bounded %d", calls, maxFcntlDeadlockRetries)
+		}
+		if f.Locked() || f.RLocked() {
+			t.Errorf("failed EDEADLK acquisition changed lock state: locked=%t rlocked=%t", f.Locked(), f.RLocked())
+		}
+		if f.fh != nil {
+			t.Error("failed EDEADLK acquisition left an open descriptor")
+		}
+
+		fcntlSetLock = original
+		if err := f.Lock(); err != nil {
+			t.Fatalf("lock after bounded EDEADLK retries: %v", err)
+		}
+		if err := f.Unlock(); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+
+	path := filepath.Join(t.TempDir(), "lock")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPersistentFcntlEDEADLKIsBounded$")
+	cmd.Env = append(os.Environ(), fcntlPersistentEDEADLKPathEnv+"="+path)
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			t.Fatalf("persistent EDEADLK subprocess timed out: %v\n%s", err, output)
+		}
+		t.Fatalf("persistent EDEADLK subprocess: %v\n%s", err, output)
 	}
 }
