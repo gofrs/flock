@@ -24,6 +24,7 @@ import (
 	"io"
 	"io/fs"
 	"math/rand"
+	"os"
 	"sync"
 	"syscall"
 	"time"
@@ -359,11 +360,14 @@ func (f *Flock) try(locked *bool, flag lockType) (bool, error) {
 	}
 
 	if f.fh == nil {
-		if err := f.setFh(f.flag); err != nil {
+		acquired, err := f.openAndTryLock(flag)
+		if err != nil {
 			return false, err
 		}
 
-		defer f.ensureFhState()
+		*locked = acquired
+
+		return acquired, nil
 	}
 
 	hasLock, err := f.doLock(tryLock, flag, false)
@@ -374,6 +378,74 @@ func (f *Flock) try(locked *bool, flag lockType) (bool, error) {
 	*locked = hasLock
 
 	return hasLock, nil
+}
+
+// openAndTryLock opens the lock file and takes a non-blocking lock on it,
+// holding the registry mutex from the contention check to the fcntl. fcntl
+// locks belong to the process, and closing any descriptor for a file releases
+// them, so a failed attempt must only close a descriptor while no other
+// instance in this process can hold the lock on that file; the mutex
+// guarantees exactly that.
+func (f *Flock) openAndTryLock(flag lockType) (acquired bool, err error) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	// A contended file is refused without opening a descriptor; a file that
+	// does not exist yet cannot be held in this process.
+	var statIno inode
+	if fi, statErr := os.Stat(f.Path()); statErr == nil {
+		statIno = fi.Sys().(*syscall.Stat_t).Ino
+		if registryActive(statIno) {
+			return false, nil
+		}
+	}
+
+	if err := f.setFh(f.flag); err != nil {
+		return false, err
+	}
+
+	fi, statErr := f.fh.Stat()
+	if statErr != nil {
+		f.resetFh()
+		return false, statErr
+	}
+
+	ino := fi.Sys().(*syscall.Stat_t).Ino
+	if ino != statIno && registryActive(ino) {
+		// The lock file was replaced between the stat and the open, and the
+		// new file is held in this process. Closing here can drop that lock,
+		// but this cannot happen without the lock file being swapped out.
+		f.resetFh()
+		return false, nil
+	}
+
+	if err = setlkw(f.fh.Fd(), tryLock, flag); err != nil {
+		// The registry has been clear for this file since the check above, so
+		// no instance in this process holds a lock on it: closing is safe.
+		f.resetFh()
+		if errors.Is(err, unix.EACCES) || errors.Is(err, unix.EDEADLK) {
+			// Held by another process
+			return false, nil
+		}
+
+		return false, &fs.PathError{
+			Op:   flag.String(),
+			Path: f.Path(),
+			Err:  err,
+		}
+	}
+
+	inodes[f] = ino
+	locks[ino] = inodeLock{owner: f}
+
+	return true, nil
+}
+
+// registryActive reports whether an instance in this process holds or is
+// waiting for the lock on ino. The caller must hold mu.
+func registryActive(ino inode) bool {
+	l := locks[ino]
+	return l.owner != nil || len(l.queue) > 0
 }
 
 // setlkw calls FcntlFlock with cmd for the entire file indicated by fd.
