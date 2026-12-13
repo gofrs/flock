@@ -29,12 +29,16 @@ type TestSuite struct {
 }
 
 func Test(t *testing.T) {
-	suite.Run(t, &TestSuite{})
+	suite.Run(t, &TestSuite{opts: fileOpts()})
 }
 
 func Test_dir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("not supported on Windows")
+	}
+
+	if fcntlOnLinux {
+		t.Skip("fcntl locks cannot be taken on a directory opened read-only")
 	}
 
 	suite.Run(t, &TestSuite{dir: true, opts: []flock.Option{flock.SetFlag(os.O_RDONLY)}})
@@ -135,8 +139,8 @@ func (s *TestSuite) TestFlock_TryRLock() {
 	locked, err = flock2.TryRLock()
 	s.Require().NoError(err)
 
-	switch runtime.GOOS {
-	case "aix", "solaris", "illumos":
+	switch {
+	case fcntlOnLinux, runtime.GOOS == "aix", runtime.GOOS == "solaris", runtime.GOOS == "illumos":
 		// When using POSIX locks, we can't safely read-lock the same
 		// inode through two different descriptors at the same time:
 		// when the first descriptor is closed, the second descriptor

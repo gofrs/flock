@@ -65,7 +65,7 @@ func New(path string, opts ...Option) *Flock {
 
 	switch runtime.GOOS {
 	case "aix", "solaris", "illumos":
-		// AIX cannot preform write-lock (i.e. exclusive) on a read-only file.
+		// POSIX fcntl write-locks (i.e. exclusive) require a writable file descriptor.
 		flags |= os.O_RDWR
 	default:
 		flags |= os.O_RDONLY
