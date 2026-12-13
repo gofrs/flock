@@ -27,13 +27,13 @@ func TestFlock_fh_onError(t *testing.T) {
 	err = os.Remove(tmpFile.Name())
 	require.NoError(t, err)
 
-	lock := New(tmpFile.Name())
+	lock := New(tmpFile.Name(), fileOpts()...)
 
 	locked, err := lock.TryLock()
 	require.NoError(t, err)
 	require.True(t, locked)
 
-	newLock := New(tmpFile.Name())
+	newLock := New(tmpFile.Name(), fileOpts()...)
 
 	locked, err = newLock.TryLock()
 	require.NoError(t, err)
@@ -48,6 +48,10 @@ func TestFlock_fh_onError(t *testing.T) {
 func TestFlock_fh_onError_dir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("not supported on Windows")
+	}
+
+	if fcntlOnLinux {
+		t.Skip("fcntl locks cannot be taken on a directory opened read-only")
 	}
 
 	tmpDir := t.TempDir()

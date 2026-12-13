@@ -40,6 +40,10 @@ jobs:
       - name: Test
         run: go test -v -race ./...
 
+      - name: Test (fcntl implementation)
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        run: go test -v -race -tags flock_fcntl ./...
+
   build:
     name: Build
     runs-on: ubuntu-latest

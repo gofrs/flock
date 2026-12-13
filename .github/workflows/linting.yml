@@ -40,6 +40,14 @@ jobs:
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
 
+      - name: golangci-lint (fcntl implementation)
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          install-mode: "none"
+          args: --build-tags=flock_fcntl
+
   check-github-action:
     name: Check GitHub Actions
     runs-on: ubuntu-latest
