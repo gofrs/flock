@@ -1,4 +1,4 @@
-.PHONY: lint test test_fcntl test_race build_cross_os
+.PHONY: lint lint_fcntl test test_fcntl test_race build_cross_os
 
 default: lint test build_cross_os
 
@@ -13,6 +13,9 @@ test_race:
 
 lint:
 	golangci-lint run
+
+lint_fcntl:
+	golangci-lint run --build-tags flock_fcntl
 
 build_cross_os:
 	./build.sh

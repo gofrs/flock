@@ -23,7 +23,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"math/rand"
+	"math/rand/v2"
 	"sync"
 	"syscall"
 	"time"
@@ -147,6 +147,8 @@ func (f *Flock) doLock(cmd cmdType, lt lockType, blocking bool) (bool, error) {
 
 	if i, dup := inodes[f]; dup && i != ino {
 		mu.Unlock()
+
+		//nolint:err113 // This is already a typed error.
 		return false, &fs.PathError{
 			Op:   lt.String(),
 			Path: f.Path(),
@@ -232,7 +234,9 @@ func (f *Flock) doLock(cmd cmdType, lt lockType, blocking bool) (bool, error) {
 	// holding, then it will eventually release the requested lock.
 
 	nextSleep := 1 * time.Millisecond
+
 	const maxSleep = 500 * time.Millisecond
+
 	for {
 		err = setlkw(f.fh.Fd(), cmd, lt)
 		if !errors.Is(err, unix.EDEADLK) {
@@ -245,12 +249,14 @@ func (f *Flock) doLock(cmd cmdType, lt lockType, blocking bool) (bool, error) {
 		if nextSleep > maxSleep {
 			nextSleep = maxSleep
 		}
+
 		// Apply 10% jitter to avoid synchronizing collisions when we finally unblock.
+		//nolint:gosec // (G404) We don't need a strong random number generator for the duration of a sleep.
 		nextSleep += time.Duration((0.1*rand.Float64() - 0.05) * float64(nextSleep))
 	}
 
 	if err != nil {
-		f.doUnlock()
+		_ = f.doUnlock()
 
 		if cmd == tryLock && errors.Is(err, unix.EACCES) {
 			return false, nil
