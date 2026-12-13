@@ -19,8 +19,14 @@ test_race_fcntl:
 lint:
 	golangci-lint run
 
+lint_fix:
+	golangci-lint run --fix
+
 lint_fcntl:
 	golangci-lint run --build-tags flock_fcntl
+
+lint_fcntl_fix:
+	golangci-lint run --build-tags flock_fcntl --fix
 
 build:
 	go build
