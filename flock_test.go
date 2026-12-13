@@ -11,6 +11,7 @@ import (
 	"context"
 	"os"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -140,7 +141,7 @@ func (s *TestSuite) TestFlock_TryRLock() {
 	s.Require().NoError(err)
 
 	switch {
-	case fcntlOnLinux, runtime.GOOS == "aix", runtime.GOOS == "solaris", runtime.GOOS == "illumos":
+	case fcntlOnLinux, slices.Contains([]string{"aix", "solaris", "illumos"}, runtime.GOOS):
 		// When using POSIX locks, we can't safely read-lock the same
 		// inode through two different descriptors at the same time:
 		// when the first descriptor is closed, the second descriptor
@@ -162,7 +163,7 @@ func (s *TestSuite) TestFlock_TryRLock() {
 }
 
 func (s *TestSuite) TestFlock_TryLockContext() {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.T().Context())
 
 	// happy path
 	locked, err := s.flock.TryLockContext(ctx, time.Second)
@@ -177,7 +178,7 @@ func (s *TestSuite) TestFlock_TryLockContext() {
 	s.False(locked)
 
 	// timeout
-	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctx, cancel = context.WithTimeout(s.T().Context(), 10*time.Millisecond)
 	defer cancel()
 
 	locked, err = flock.New(s.path, s.opts...).TryLockContext(ctx, time.Second)
@@ -186,7 +187,7 @@ func (s *TestSuite) TestFlock_TryLockContext() {
 }
 
 func (s *TestSuite) TestFlock_TryRLockContext() {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(s.T().Context())
 
 	// happy path
 	locked, err := s.flock.TryRLockContext(ctx, time.Second)
@@ -204,7 +205,7 @@ func (s *TestSuite) TestFlock_TryRLockContext() {
 	_ = s.flock.Unlock()
 	_ = s.flock.Lock()
 
-	ctx, cancel = context.WithTimeout(context.Background(), 10*time.Millisecond)
+	ctx, cancel = context.WithTimeout(s.T().Context(), 10*time.Millisecond)
 	defer cancel()
 
 	locked, err = flock.New(s.path, s.opts...).TryRLockContext(ctx, time.Second)
