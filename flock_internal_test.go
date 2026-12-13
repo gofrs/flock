@@ -76,7 +76,7 @@ func TestFlock_fh_onError_dir(t *testing.T) {
 
 func Test_tryCtx_contextCancellation(t *testing.T) {
 	for range 3 {
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 
 		var attempts int
 
