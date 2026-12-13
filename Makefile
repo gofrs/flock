@@ -2,6 +2,8 @@
 
 default: lint test build_cross_os
 
+fcntl: lint_fcntl test_fcntl build_fcntl
+
 test:
 	go test -v -cover ./...
 
@@ -19,3 +21,6 @@ lint_fcntl:
 
 build_cross_os:
 	./build.sh
+
+build_fcntl:
+	go build --tags flock_fcntl
