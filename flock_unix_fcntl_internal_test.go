@@ -13,6 +13,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -288,6 +289,96 @@ func TestFailedTryLockProbeKeepsLocalOwner(t *testing.T) {
 		_, err = opened.Stat()
 		require.ErrorIs(t, err, os.ErrClosed, "deferred descriptor after owner unlock")
 	})
+}
+
+func TestQueuedFcntlWaiterAcquiresAfterOldOwnerDescriptorCloses(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+	owner, waiter := New(path, fileOpts()...), New(path, fileOpts()...)
+	require.NoError(t, owner.RLock())
+
+	originalDescriptor := owner.fh
+	queued := make(chan error, 1)
+	ownerDescriptorClosedBeforeWaiter := make(chan bool, 1)
+	original := fcntlSetLock
+
+	var observed sync.Once
+
+	fcntlSetLock = func(fd uintptr, cmd cmdType, lt lockType) error {
+		if cmd == waitLock && lt == writeLock {
+			observed.Do(func() {
+				_, statErr := originalDescriptor.Stat()
+				ownerDescriptorClosedBeforeWaiter <- errors.Is(statErr, os.ErrClosed)
+			})
+		}
+
+		return original(fd, cmd, lt)
+	}
+
+	defer func() { fcntlSetLock = original }()
+
+	go func() { queued <- waiter.Lock() }()
+
+	workerJoined := false
+
+	defer func() {
+		if owner.Locked() || owner.RLocked() {
+			_ = owner.Unlock()
+		}
+
+		if workerJoined && (waiter.Locked() || waiter.RLocked()) {
+			_ = waiter.Unlock()
+		}
+	}()
+
+	deadline := time.Now().Add(5 * time.Second)
+
+	for {
+		mu.Lock()
+		identity := inodes[owner]
+		isQueued := len(locks[identity].queue) == 1
+		mu.Unlock()
+
+		if isQueued {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			_ = owner.Unlock()
+
+			select {
+			case err := <-queued:
+				workerJoined = true
+
+				require.FailNowf(t, "second lock request did not enter the local wait queue", "worker returned %v", err)
+			case <-time.After(5 * time.Second):
+				require.FailNow(t, "second lock request did not enter the local wait queue")
+			}
+		}
+
+		time.Sleep(time.Millisecond)
+	}
+
+	require.NoError(t, owner.Unlock())
+
+	select {
+	case err := <-queued:
+		workerJoined = true
+
+		require.NoError(t, err, "queued waiter")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "queued waiter did not acquire after owner unlock")
+	}
+
+	select {
+	case closedFirst := <-ownerDescriptorClosedBeforeWaiter:
+		require.True(t, closedFirst, "queued waiter attempted acquisition before old owner descriptor closed")
+	case <-time.After(5 * time.Second):
+		require.FailNow(t, "waiter acquisition hook was not observed")
+	}
+
+	require.NoError(t, waiter.Unlock())
 }
 
 func TestFailedPendingLockClosesDeferredDescriptorsBeforeWake(t *testing.T) {

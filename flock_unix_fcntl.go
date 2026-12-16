@@ -1077,6 +1077,11 @@ func (f *Flock) doUnlock() (err error) {
 		return err
 	}
 
+	// Closing any descriptor for this inode can release this process's record
+	// lock. Close the old owner's descriptor before waking a queued waiter, so
+	// the waiter's subsequent F_SETLKW acquisition cannot be undone by this close.
+	f.resetFh()
+
 	mu.Lock()
 
 	l = locks[identity]
