@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 )
@@ -894,6 +895,33 @@ func TestMismatchedDescriptorOverflowStaysWithActualInode(t *testing.T) {
 
 	_, err = descriptor.Stat()
 	require.ErrorIs(t, err, os.ErrClosed, "overflow descriptor after inode unlock")
+}
+
+func TestPersistentFcntlEDEADLKIsBounded(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "lock")
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+
+	f := New(path, fileOpts()...)
+
+	original := fcntlSetLock
+	defer func() { fcntlSetLock = original }()
+
+	calls := 0
+
+	fcntlSetLock = func(uintptr, cmdType, lockType) error {
+		calls++
+		return unix.EDEADLK
+	}
+
+	require.ErrorIs(t, f.Lock(), unix.EDEADLK, "blocking lock error")
+	assert.Equal(t, maxFcntlDeadlockRetries, calls, "EDEADLK attempts")
+	assert.False(t, f.Locked() || f.RLocked(), "failed EDEADLK acquisition changed lock state")
+	assert.Nil(t, f.fh, "failed EDEADLK acquisition left an open descriptor")
+
+	fcntlSetLock = original
+
+	require.NoError(t, f.Lock(), "lock after bounded EDEADLK retries")
+	require.NoError(t, f.Unlock())
 }
 
 func TestBlockingOpenDoesNotBlockUnrelatedUnlock(t *testing.T) {
