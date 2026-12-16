@@ -24,6 +24,7 @@ import (
 	"io"
 	"io/fs"
 	"math/rand/v2"
+	"os"
 	"sync"
 	"syscall"
 	"time"
@@ -54,8 +55,13 @@ const (
 	writeLock lockType = unix.F_WRLCK
 )
 
-// https://github.com/golang/go/blob/09aeb6e33ab426eff4676a3baf694d5a3019e9fc/src/cmd/go/internal/lockedfile/internal/filelock/filelock_fcntl.go#L35
-type inode = uint64
+// inodeKey identifies a filesystem object.
+// Inode numbers are only unique within a filesystem, so the device is part of
+// the identity.
+type inodeKey struct {
+	device uint64
+	inode  uint64
+}
 
 // https://github.com/golang/go/blob/09aeb6e33ab426eff4676a3baf694d5a3019e9fc/src/cmd/go/internal/lockedfile/internal/filelock/filelock_fcntl.go#L37-L40
 type inodeLock struct {
@@ -72,9 +78,28 @@ const (
 
 var (
 	mu     sync.Mutex
-	inodes = map[*Flock]inode{}
-	locks  = map[inode]inodeLock{}
+	inodes = map[*Flock]inodeKey{}
+	locks  = map[inodeKey]inodeLock{}
 )
+
+var (
+	errFileInfoUnavailable = errors.New("file information is unavailable")
+	errFileInfoNoStatT     = errors.New("file information has no syscall.Stat_t identity")
+)
+
+// inodeKeyFromFileInfo returns the device and inode identity of a file.
+func inodeKeyFromFileInfo(info os.FileInfo) (inodeKey, error) {
+	if info == nil {
+		return inodeKey{}, errFileInfoUnavailable
+	}
+
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return inodeKey{}, errFileInfoNoStatT
+	}
+
+	return inodeKey{device: stat.Dev, inode: stat.Ino}, nil
+}
 
 // Lock is a blocking call to try and take an exclusive file lock.
 // It will wait until it is able to obtain the exclusive file lock.
@@ -141,11 +166,18 @@ func (f *Flock) doLock(cmd cmdType, lt lockType, blocking bool) (bool, error) {
 	}
 
 	// Note(ldez): don't replace `syscall.Stat_t` by `unix.Stat_t` because `FileInfo.Sys()` returns `syscall.Stat_t`
-	ino := fi.Sys().(*syscall.Stat_t).Ino
+	identity, err := inodeKeyFromFileInfo(fi)
+	if err != nil {
+		return false, &fs.PathError{
+			Op:   lt.String(),
+			Path: f.Path(),
+			Err:  err,
+		}
+	}
 
 	mu.Lock()
 
-	if i, dup := inodes[f]; dup && i != ino {
+	if previous, dup := inodes[f]; dup && previous != identity {
 		mu.Unlock()
 
 		//nolint:err113 // This is already a typed error.
@@ -156,11 +188,11 @@ func (f *Flock) doLock(cmd cmdType, lt lockType, blocking bool) (bool, error) {
 		}
 	}
 
-	inodes[f] = ino
+	inodes[f] = identity
 
 	var wait chan *Flock
 
-	l := locks[ino]
+	l := locks[identity]
 
 	switch {
 	case l.owner == f:
@@ -180,7 +212,7 @@ func (f *Flock) doLock(cmd cmdType, lt lockType, blocking bool) (bool, error) {
 		l.queue = append(l.queue, wait)
 	}
 
-	locks[ino] = l
+	locks[identity] = l
 
 	mu.Unlock()
 
@@ -297,9 +329,9 @@ func (f *Flock) doUnlock() (err error) {
 
 	mu.Lock()
 
-	ino, ok := inodes[f]
+	identity, ok := inodes[f]
 	if ok {
-		owner = locks[ino].owner
+		owner = locks[identity].owner
 	}
 
 	mu.Unlock()
@@ -310,17 +342,17 @@ func (f *Flock) doUnlock() (err error) {
 
 	mu.Lock()
 
-	l := locks[ino]
+	l := locks[identity]
 
 	if len(l.queue) == 0 {
 		// No waiters: remove the map entry.
-		delete(locks, ino)
+		delete(locks, identity)
 	} else {
 		// The first waiter is sending us their file now.
 		// Receive it and update the queue.
 		l.owner = <-l.queue[0]
 		l.queue = l.queue[1:]
-		locks[ino] = l
+		locks[identity] = l
 	}
 
 	delete(inodes, f)
