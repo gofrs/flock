@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/gofrs/flock/security/policy
+    about: Report security vulnerabilities privately, see SECURITY.md.

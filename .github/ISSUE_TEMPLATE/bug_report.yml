@@ -1,0 +1,73 @@
+name: Bug report
+description: Report something that doesn't work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues first.
+        If you want to fix this bug yourself, **wait for feedback from a maintainer before opening a pull request**.
+        Pull requests without a prior issue and maintainer feedback may be closed.
+        Report security vulnerabilities privately, see [SECURITY.md](https://github.com/gofrs/flock/security/policy).
+  - type: textarea
+    id: description
+    attributes:
+      label: Description
+      description: What happened, and what did you expect to happen instead?
+    validations:
+      required: true
+  - type: textarea
+    id: reproducer
+    attributes:
+      label: Minimal reproducer
+      description: A small, self-contained Go program or test that shows the problem.
+      render: go
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: flock version
+      description: Module version or commit hash.
+      placeholder: v0.13.0
+    validations:
+      required: true
+  - type: input
+    id: go-version
+    attributes:
+      label: Go version
+      description: Output of `go version`.
+      placeholder: go version go1.26.0 linux/amd64
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS and architecture
+      description: Include the kernel/OS version, and the file system of the lock file if relevant (e.g. NFS, tmpfs).
+      placeholder: Linux 6.8 amd64, ext4
+    validations:
+      required: true
+  - type: dropdown
+    id: fcntl
+    attributes:
+      label: Build tag
+      description: Are you building with the `flock_fcntl` tag (fcntl locks instead of `flock(2)`)?
+      options:
+        - "No (default)"
+        - "Yes (flock_fcntl)"
+        - "Not applicable (Windows, AIX, Solaris, ...)"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output, errors, or logs
+      description: Error messages, stack traces, or test output.
+      render: text
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to submit a pull request, and I will wait for maintainer feedback first.
