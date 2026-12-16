@@ -1,0 +1,48 @@
+name: Feature proposal
+description: Propose a new feature or an improvement.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please search existing issues first.
+        **Wait for feedback from a maintainer before opening a pull request.**
+        Pull requests without a prior issue and maintainer feedback may be closed.
+        Note that the public API must stay backward compatible and no new dependencies can be added.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What are you trying to do, and why is it not possible or convenient today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the change, including the API (signatures, behavior, errors) if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches or workarounds you considered.
+  - type: dropdown
+    id: platforms
+    attributes:
+      label: Affected platforms
+      description: Which platforms should be affected?
+      multiple: true
+      options:
+        - All
+        - Linux / macOS / BSD (flock(2))
+        - Linux with flock_fcntl / AIX / Solaris (fcntl)
+        - Windows
+        - Other
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: Contribution
+      options:
+        - label: I would like to submit a pull request, and I will wait for maintainer feedback first.
