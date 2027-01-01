@@ -87,7 +87,7 @@ Tests of exposed elements (`package flock_test`):
 
 ## Code guidelines
 
-- Code must pass `golangci-lint` (see `.golangci.yml`); `gofumpt` and `goimports` are used for formatting (`make lint_fix` fixes most issues).
+- Code must pass `golangci-lint` (see `.golangci.yml`); `make lint_fix` and `make lint_fcntl_fix` fixes most issues.
 - Add tests for bug fixes and new behavior.
 - Keep tests of exposed elements and tests of non-exposed elements in separate files and packages:
   `*_test.go` files use `package flock_test` (public API only), and `*_internal_test.go` files use `package flock` (unexported elements).
